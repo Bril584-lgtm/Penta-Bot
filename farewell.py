@@ -22,6 +22,12 @@ STATE_FILE = state_file("farewell_state.json")
 DEFAULT_MESSAGE = "**{name}** has left {server}. Safe travels! o7"
 FAREWELL_COLOR = 0xED4245  # discord red
 
+# Self-seeded on startup if missing: this cog existed but was never activated
+# with /setfarewell, so leave messages never actually posted anywhere.
+DEFAULT_CHANNEL = {
+    1480654325817540731: 1514458088793444362,  # Pentathlete Esports -> #welcome-penta
+}
+
 
 def render_message(template: str, name: str, user: str, server: str, count: int) -> str:
     """Substitute placeholders without str.format so stray braces can't crash."""
@@ -36,6 +42,7 @@ class Farewell(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.state = self._load_state()
+        self._seed_default()
 
     # ── state ────────────────────────────────────────────────────────────────
 
@@ -56,6 +63,16 @@ class Farewell(commands.Cog):
 
     def _config_for(self, guild_id: int) -> dict | None:
         return self.state["guilds"].get(str(guild_id))
+
+    def _seed_default(self):
+        changed = False
+        for gid, cid in DEFAULT_CHANNEL.items():
+            if str(gid) not in self.state["guilds"]:
+                self.state["guilds"][str(gid)] = {"channel_id": cid, "message": None}
+                changed = True
+                print(f"[farewell] seeded default farewell channel {cid} for guild {gid}")
+        if changed:
+            self._save_state()
 
     # ── embed ────────────────────────────────────────────────────────────────
 

@@ -575,6 +575,7 @@ async def schedule(interaction: discord.Interaction, division: app_commands.Choi
 async def main():
     async with bot:
         await bot.load_extension("announcements")
+        await bot.load_extension("welcome")
         await bot.load_extension("farewell")
         await bot.load_extension("vc")
         await bot.load_extension("moderation")
