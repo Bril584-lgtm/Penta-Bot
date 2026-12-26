@@ -3,10 +3,16 @@
 Mirrors farewell.py's design exactly. Route with /setwelcome, check with
 /welcome, stop with /stopwelcome, preview with /testwelcome. Custom messages
 support placeholders:
-  {name}   — display name of the member who joined
-  {user}   — username (e.g. bril584)
-  {server} — server name
-  {count}  — member count after they joined
+  {mention} — @mention of the member who joined
+  {name}    — display name of the member who joined
+  {user}    — username (e.g. bril584)
+  {server}  — server name
+  {count}   — member count after they joined
+
+Default message reuses Dyno's existing welcome wording/branding (same
+"arena"/"Penta Family" voice members are used to), fixed from the live
+version: two blank "drop in <channel>" spots that never had a channel
+filled in, and a tryout-ping role that no longer exists.
 """
 
 import json
@@ -20,7 +26,19 @@ from statepath import state_file
 
 STATE_FILE = state_file("welcome_state.json")
 
-DEFAULT_MESSAGE = "**{name}** just joined {server}! Welcome aboard \U0001F3AE"
+DEFAULT_MESSAGE = (
+    "\U0001F680 Welcome to Pentathlete Esports, {mention}!\n\n"
+    "Hey {user}, glad you made it to the arena.\n\n"
+    "We're **Pentathlete Esports** — a Rocket League competitive team grinding through the "
+    "leagues. Whether you're here to spectate, support, or compete, you're now part of the "
+    "Penta Family.\n\n"
+    "\U0001F4CB **Get started:**\n"
+    "• Head to <#1514479896456593429> and read up before anything else\n"
+    "• Grab your roles in <#1514477079113109565>\n"
+    "• Introduce yourself in <#1514479962210439239>\n\n"
+    "\U0001F3C6 **Want to compete?** Open a ticket in <#1547784961346510968> to start your tryout process.\n"
+    "\U0001F4E3 **Stay in the loop** — all server news drops in <#1527803375142441072>"
+)
 WELCOME_COLOR = 0x57F287  # discord green
 
 # Self-seeded on startup if missing, same reasoning as vc.py's LEGACY_HUBS /
@@ -32,9 +50,11 @@ DEFAULT_CHANNEL = {
 }
 
 
-def render_message(template: str, name: str, user: str, server: str, count: int) -> str:
+def render_message(template: str, name: str, user: str, server: str, count: int,
+                   mention: str = "") -> str:
     """Substitute placeholders without str.format so stray braces can't crash."""
     return (template
+            .replace("{mention}", mention)
             .replace("{name}", name)
             .replace("{user}", user)
             .replace("{server}", server)
@@ -83,7 +103,7 @@ class Welcome(commands.Cog):
                        guild: discord.Guild, template: str) -> discord.Embed:
         count = guild.member_count or 0
         text = render_message(template, member.display_name, member.name,
-                              guild.name, count)
+                              guild.name, count, mention=member.mention)
         embed = discord.Embed(title="\U0001F44B Welcome", description=text, color=WELCOME_COLOR)
         embed.set_thumbnail(url=member.display_avatar.url)
         embed.set_footer(text=f"Pentathletes • {count} members now")

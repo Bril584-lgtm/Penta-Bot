@@ -583,6 +583,7 @@ async def main():
         await bot.load_extension("ticket_system")
         await bot.load_extension("queue_system")
         await bot.load_extension("rank_verification")
+        await bot.load_extension("role_selection")
         await bot.load_extension("rr_sync")
         await bot.start(DISCORD_TOKEN)
 
