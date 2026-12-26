@@ -33,6 +33,7 @@ LEGACY_HUBS = {
     1480654325817540731: {  # Pentathlete Esports
         1552327082745397351: 1552322767486066758,  # 4mans "➕ Create VC" -> category
         1533592575586341035: 1530675377675178195,  # 6mans "➕ Create VC" -> category
+        1586193933350731946: 1586193928095399968,  # 2mans "➕ Create VC" -> category
     }
 }
 

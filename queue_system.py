@@ -38,6 +38,7 @@ K_FACTOR = 32
 DEFAULT_QUEUES = {
     1552327421309747261: 4,  # 4mans #queue -> 2v2
     1514433770390949918: 6,  # 6mans #queue -> 3v3
+    1586193930951594095: 2,  # 2mans #queue -> 1v1
 }
 
 
