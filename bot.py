@@ -580,6 +580,7 @@ async def main():
         await bot.load_extension("moderation")
         await bot.load_extension("server_admin")
         await bot.load_extension("ticket_system")
+        await bot.load_extension("queue_system")
         await bot.load_extension("rr_sync")
         await bot.start(DISCORD_TOKEN)
 
