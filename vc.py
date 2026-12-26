@@ -25,6 +25,17 @@ STATE_FILE = state_file("vc_state.json")
 HUB_NAME = "➕ Create VC"
 DEFAULT_CATEGORY = "🔊 Voice Lounge"
 
+# One-time self-heal: these hub channels exist in Discord but drifted out of
+# vc_state.json (recreated without re-running /setupvc, or state got wiped by
+# a redeploy since STATE_DIR isn't a persistent volume). Re-registered on
+# every startup so they stay working regardless of state-file persistence.
+LEGACY_HUBS = {
+    1480654325817540731: {  # Pentathlete Esports
+        1552327082745397351: 1552322767486066758,  # 4mans "➕ Create VC" -> category
+        1533592575586341035: 1530675377675178195,  # 6mans "➕ Create VC" -> category
+    }
+}
+
 
 class TempVC(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -65,9 +76,24 @@ class TempVC(commands.Cog):
 
     # ── lifecycle ────────────────────────────────────────────────────────────
 
+    def _reheal_legacy_hubs(self):
+        """Re-register known hub channels that exist in Discord but drifted
+        out of state (see LEGACY_HUBS). No-op once they're already present."""
+        changed = False
+        for gid, hubs in LEGACY_HUBS.items():
+            cfg = self.state["guilds"].setdefault(str(gid), {"hubs": {}})
+            for hub_id, category_id in hubs.items():
+                if str(hub_id) not in cfg["hubs"]:
+                    cfg["hubs"][str(hub_id)] = {"category_id": category_id}
+                    changed = True
+                    print(f"[vc] re-registered legacy hub {hub_id} in guild {gid}")
+        if changed:
+            self._save_state()
+
     @commands.Cog.listener()
     async def on_ready(self):
         """Sweep empty temp VCs left over from before a restart/redeploy."""
+        self._reheal_legacy_hubs()
         for gid, cfg in list(self.state["guilds"].items()):
             guild = self.bot.get_guild(int(gid))
             if not guild:
