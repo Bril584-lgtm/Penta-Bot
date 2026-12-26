@@ -25,7 +25,7 @@ FAREWELL_COLOR = 0xED4245  # discord red
 # Self-seeded on startup if missing: this cog existed but was never activated
 # with /setfarewell, so leave messages never actually posted anywhere.
 DEFAULT_CHANNEL = {
-    1480654325817540731: 1514458088793444362,  # Pentathlete Esports -> #welcome-penta
+    1480654325817540731: 1586209318154403872,  # Pentathlete Esports -> #👋-farewell
 }
 
 
@@ -67,10 +67,15 @@ class Farewell(commands.Cog):
     def _seed_default(self):
         changed = False
         for gid, cid in DEFAULT_CHANNEL.items():
-            if str(gid) not in self.state["guilds"]:
+            cfg = self.state["guilds"].get(str(gid))
+            if cfg is None:
                 self.state["guilds"][str(gid)] = {"channel_id": cid, "message": None}
                 changed = True
                 print(f"[farewell] seeded default farewell channel {cid} for guild {gid}")
+            elif cfg.get("channel_id") == 1514458088793444362:  # migrate off the old shared #welcome-penta
+                cfg["channel_id"] = cid
+                changed = True
+                print(f"[farewell] migrated farewell channel to dedicated {cid} for guild {gid}")
         if changed:
             self._save_state()
 
