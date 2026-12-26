@@ -1,19 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Native join/leave queue for "X mans" channels (e.g. 4mans = 2v2, 6mans = 3v3).
-
-Built to replace the missing queue bot in #queue (4mans category) — 6mans
-already has a working third-party bot and is untouched.
+"""Native join/leave queue for "X mans" channels (e.g. 4mans = 2v2, 6mans = 3v3),
+with MMR-based team balancing and rating tracking — feature parity with the
+3rd-party "Private 6 Mans" bot.
 
 Admin: /setupqueue <channel> <size>   — size = total players (must be even)
 Players: a persistent "Join Queue" / "Leave Queue" panel in the channel.
-When the queue fills, players are split into two random teams and the
-queue resets. Idle players (30+ min with no join/leave activity) are
-swept out automatically, same as the old third-party bot's behavior.
+When the queue fills, players are split into two MMR-balanced teams (snake
+draft by rating) and a "Match Found" message posts with Team 1 Won / Team 2
+Won buttons. Whichever side reports updates both teams' Elo ratings and
+win/loss records. /leaderboard and /rank expose the tracked stats.
+Idle players (30+ min with no join/leave activity) are swept out
+automatically, same as the old third-party bot's behavior.
 """
 
 import json
 import os
-import random
 import time
 
 import discord
@@ -21,19 +22,38 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from statepath import state_file
+from ticket_system import STAFF_ROLE_IDS, is_staff
 
 STATE_FILE = state_file("queue_state.json")
 INACTIVITY_SECONDS = 30 * 60
 SWEEP_INTERVAL_SECONDS = 120
 
 BRAND_COLOR = 0x5865F2
+DEFAULT_RATING = 1000
+K_FACTOR = 32
 
 # Self-seeded on startup if missing (same reasoning as vc.py's LEGACY_HUBS):
-# 4mans' #queue channel never had a working queue bot. Registered here so the
-# panel exists from the first deploy without needing /setupqueue run by hand.
+# neither channel had a *working* native queue bot in #queue - 4mans had none
+# at all, 6mans ran a 3rd-party bot with no MMR tied into this bot's stats.
 DEFAULT_QUEUES = {
     1552327421309747261: 4,  # 4mans #queue -> 2v2
+    1514433770390949918: 6,  # 6mans #queue -> 3v3
 }
+
+
+def _expected(rating: float, opponent_rating: float) -> float:
+    return 1 / (1 + 10 ** ((opponent_rating - rating) / 400))
+
+
+def _balance_teams(player_ids: list[str], ratings: dict[str, int]):
+    """Snake draft by rating: highest and lowest pair up for a balanced split."""
+    ordered = sorted(player_ids, key=lambda u: ratings[u], reverse=True)
+    team_a, team_b = [], []
+    for i, uid in enumerate(ordered):
+        round_num, pos = i // 2, i % 2
+        team_idx = pos if round_num % 2 == 0 else 1 - pos
+        (team_a if team_idx == 0 else team_b).append(uid)
+    return team_a, team_b
 
 
 class QueuePanelView(discord.ui.View):
@@ -51,6 +71,63 @@ class QueuePanelView(discord.ui.View):
     async def leave(self, interaction: discord.Interaction, button: discord.ui.Button):
         cog: "QueueSystem" = interaction.client.get_cog("QueueSystem")
         await cog.handle_leave(interaction)
+
+
+class MatchResultView(discord.ui.View):
+    """Per-match report buttons. Lives only as long as the bot process does,
+    same as the other confirm-style views in this codebase (moderation.py,
+    ticket_system.py) - a redeploy mid-match needs the result re-created by
+    staff, which is an acceptable edge case for a casual scrim queue."""
+
+    def __init__(self, cog: "QueueSystem", team_a: list[str], team_b: list[str]):
+        super().__init__(timeout=None)
+        self.cog = cog
+        self.team_a = team_a
+        self.team_b = team_b
+
+    async def _eligible(self, interaction: discord.Interaction) -> bool:
+        if is_staff(interaction.user):
+            return True
+        if interaction.user.id in {int(u) for u in self.team_a + self.team_b}:
+            return True
+        await interaction.response.send_message(
+            "Only players in this match (or staff) can report the result.", ephemeral=True)
+        return False
+
+    async def _report(self, interaction: discord.Interaction, winner: str):
+        if not await self._eligible(interaction):
+            return
+        deltas = self.cog.apply_result(self.team_a, self.team_b, winner)
+        for child in self.children:
+            child.disabled = True
+        self.stop()
+
+        def fmt(team, won):
+            lines = []
+            for uid in team:
+                d = deltas[uid]
+                sign = f"+{d}" if d >= 0 else str(d)
+                lines.append(f"<@{uid}> ({sign})")
+            return ("\U0001F3C6 " if won else "") + "  ".join(lines)
+
+        embed = discord.Embed(
+            title="\U0001F3C6 Match Result",
+            description=(
+                f"**Team 1** {fmt(self.team_a, winner == 'a')}\n"
+                f"**Team 2** {fmt(self.team_b, winner == 'b')}\n\n"
+                f"Reported by {interaction.user.mention}"
+            ),
+            color=0x2ECC71,
+        )
+        await interaction.response.edit_message(embed=embed, view=self)
+
+    @discord.ui.button(label="Team 1 Won", style=discord.ButtonStyle.success)
+    async def team_a_won(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._report(interaction, "a")
+
+    @discord.ui.button(label="Team 2 Won", style=discord.ButtonStyle.primary)
+    async def team_b_won(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._report(interaction, "b")
 
 
 class QueueSystem(commands.Cog):
@@ -88,10 +165,13 @@ class QueueSystem(commands.Cog):
         if os.path.exists(STATE_FILE):
             try:
                 with open(STATE_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    data = json.load(f)
+                    data.setdefault("channels", {})
+                    data.setdefault("players", {})
+                    return data
             except (json.JSONDecodeError, OSError) as e:
                 print(f"[queue] Could not read state file, starting fresh: {e}")
-        return {"channels": {}}
+        return {"channels": {}, "players": {}}
 
     def _save_state(self):
         with open(STATE_FILE, "w", encoding="utf-8") as f:
@@ -100,16 +180,47 @@ class QueueSystem(commands.Cog):
     def _cfg(self, channel_id: int) -> dict | None:
         return self.state["channels"].get(str(channel_id))
 
+    # ── player stats ─────────────────────────────────────────────────────────
+
+    def _player(self, uid: str) -> dict:
+        return self.state["players"].setdefault(
+            uid, {"rating": DEFAULT_RATING, "wins": 0, "losses": 0, "games": 0})
+
+    def rating_of(self, uid: str) -> int:
+        return self._player(uid)["rating"]
+
+    def apply_result(self, team_a: list[str], team_b: list[str], winner: str) -> dict:
+        ratings = {uid: self.rating_of(uid) for uid in team_a + team_b}
+        avg_a = sum(ratings[u] for u in team_a) / len(team_a)
+        avg_b = sum(ratings[u] for u in team_b) / len(team_b)
+        deltas = {}
+        for uid in team_a:
+            actual = 1.0 if winner == "a" else 0.0
+            deltas[uid] = round(K_FACTOR * (actual - _expected(ratings[uid], avg_b)))
+        for uid in team_b:
+            actual = 1.0 if winner == "b" else 0.0
+            deltas[uid] = round(K_FACTOR * (actual - _expected(ratings[uid], avg_a)))
+        for uid, delta in deltas.items():
+            p = self._player(uid)
+            p["rating"] += delta
+            p["games"] += 1
+            won = (uid in team_a and winner == "a") or (uid in team_b and winner == "b")
+            p["wins" if won else "losses"] += 1
+        self._save_state()
+        return deltas
+
     # ── panel rendering ──────────────────────────────────────────────────────
 
     def _panel_embed(self, cfg: dict) -> discord.Embed:
         size = cfg["size"]
         members = cfg["members"]
-        lines = "\n".join(f"<@{uid}>" for uid in members) if members else "*nobody yet — be the first!*"
+        lines = "\n".join(f"<@{uid}> — {self.rating_of(uid)}" for uid in members) \
+            if members else "*nobody yet — be the first!*"
         embed = discord.Embed(
             title=f"\U0001F3AE Queue — {len(members)}/{size}",
             description=lines, color=BRAND_COLOR)
-        embed.set_footer(text=f"{size // 2}v{size // 2} — auto-pops when full. Idle 30+ min = auto-removed.")
+        embed.set_footer(text=f"{size // 2}v{size // 2} — auto-pops when full, MMR-balanced teams. "
+                              f"Idle 30+ min = auto-removed.")
         return embed
 
     async def _refresh_panel(self, channel: discord.TextChannel, cfg: dict):
@@ -140,8 +251,10 @@ class QueueSystem(commands.Cog):
             return
         cfg["members"].append(uid)
         cfg["joined_at"][uid] = time.time()
+        self._player(uid)  # make sure they have a rating entry
         self._save_state()
-        await interaction.response.send_message("✅ You're in the queue.", ephemeral=True)
+        await interaction.response.send_message(
+            f"✅ You're in the queue. ({self.rating_of(uid)} MMR)", ephemeral=True)
         await self._refresh_panel(interaction.channel, cfg)
         if len(cfg["members"]) >= cfg["size"]:
             await self._pop(interaction.channel, cfg)
@@ -169,20 +282,23 @@ class QueueSystem(commands.Cog):
             cfg["joined_at"].pop(uid, None)
         self._save_state()
 
-        random.shuffle(players)
-        half = cfg["size"] // 2
-        team_a, team_b = players[:half], players[half:]
+        ratings = {uid: self.rating_of(uid) for uid in players}
+        team_a, team_b = _balance_teams(players, ratings)
+
+        def fmt(team):
+            return "\n".join(f"<@{u}> — {ratings[u]} MMR" for u in team)
 
         embed = discord.Embed(
             title="\U0001F3C6 Match Found!",
             description=(
-                f"**Team 1:** {' '.join(f'<@{u}>' for u in team_a)}\n"
-                f"**Team 2:** {' '.join(f'<@{u}>' for u in team_b)}\n\n"
-                "Head into **➕ Create VC** in this category to get a voice channel for your side."
+                f"**Team 1**\n{fmt(team_a)}\n\n"
+                f"**Team 2**\n{fmt(team_b)}\n\n"
+                "Head into **➕ Create VC** in this category to get a voice channel for your side.\n"
+                "Either team can report the result below once the match is done."
             ),
             color=0x2ECC71,
         )
-        await channel.send(embed=embed)
+        await channel.send(embed=embed, view=MatchResultView(self, team_a, team_b))
         await self._refresh_panel(channel, cfg)
 
     # ── inactivity sweep ─────────────────────────────────────────────────────
@@ -211,6 +327,36 @@ class QueueSystem(commands.Cog):
     @sweep_inactive.before_loop
     async def before_sweep(self):
         await self.bot.wait_until_ready()
+
+    # ── stats commands ───────────────────────────────────────────────────────
+
+    @app_commands.command(name="rank", description="Show queue MMR and record for yourself or someone else")
+    @app_commands.describe(user="Whose rank to show (default: you)")
+    async def rank(self, interaction: discord.Interaction, user: discord.Member | None = None):
+        target = user or interaction.user
+        p = self._player(str(target.id))
+        embed = discord.Embed(
+            title=f"\U0001F3AE {target.display_name}'s Queue Rank",
+            color=BRAND_COLOR,
+        )
+        embed.add_field(name="MMR", value=str(p["rating"]))
+        embed.add_field(name="Record", value=f"{p['wins']}W – {p['losses']}L")
+        embed.add_field(name="Games Played", value=str(p["games"]))
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="leaderboard", description="Top queue players by MMR")
+    async def leaderboard(self, interaction: discord.Interaction):
+        ranked = sorted(self.state["players"].items(), key=lambda kv: kv[1]["rating"], reverse=True)
+        ranked = [(uid, p) for uid, p in ranked if p["games"] > 0][:10]
+        if not ranked:
+            await interaction.response.send_message("No games reported yet.")
+            return
+        lines = []
+        for i, (uid, p) in enumerate(ranked, start=1):
+            lines.append(f"**{i}.** <@{uid}> — {p['rating']} MMR ({p['wins']}W-{p['losses']}L)")
+        embed = discord.Embed(title="\U0001F3C6 Queue Leaderboard", description="\n".join(lines),
+                              color=BRAND_COLOR)
+        await interaction.response.send_message(embed=embed)
 
     # ── admin ────────────────────────────────────────────────────────────────
 
