@@ -83,6 +83,22 @@ CATEGORIES = {
             "A staff member will review this discreetly."
         ),
     ),
+    "staff_app": dict(
+        label="Apply for Staff",
+        emoji="\U0001F6E1️",
+        description="Apply to join the Pentathlete Esports staff team",
+        welcome=(
+            "Thanks for your interest in joining **staff**! To get your application started, "
+            "please provide:\n\n"
+            "• Your age\n"
+            "• How long you've been a member here, and which leagues/teams you're involved in\n"
+            "• Prior moderation/staff/community-management experience (if any)\n"
+            "• Your timezone and typical weekly availability\n"
+            "• Why you want to join staff, and what you'd bring to the team\n"
+            "• Any relevant links (Discord profile, other servers you've staffed, etc.)\n\n"
+            "Staff will review your application and follow up here."
+        ),
+    ),
 }
 
 
@@ -233,7 +249,8 @@ class TicketSystem(commands.Cog):
                 "• **Try Out** — apply to play for one of our teams\n"
                 "• **General Support** — anything else about the team, league, or server\n"
                 "• **Match Dispute / Appeal** — Rocket Rivals or Neon Nights Series rulings\n"
-                "• **Report a Complaint** — confidential, staff-only"
+                "• **Report a Complaint** — confidential, staff-only\n"
+                "• **Apply for Staff** — join the Pentathlete Esports staff team"
             ),
             color=BRAND_COLOR,
         )
