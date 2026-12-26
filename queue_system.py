@@ -41,6 +41,15 @@ DEFAULT_QUEUES = {
     1586193930951594095: 2,  # 2mans #queue -> 1v1
 }
 
+# Interest/ping roles - pinged when a queue starts from empty, and
+# auto-granted to anyone who joins that queue so the role's membership
+# reflects who's actually active (also selectable at onboarding).
+QUEUE_ROLES = {
+    1552327421309747261: 1565825954897461399,  # 4mans #queue -> "Penta - 4 mans"
+    1514433770390949918: 1518303502709817584,  # 6mans #queue -> "Penta - 6 mans"
+    1586193930951594095: 1586197891641249802,  # 2mans #queue -> "Penta - 2 mans"
+}
+
 
 def _expected(rating: float, opponent_rating: float) -> float:
     return 1 / (1 + 10 ** ((opponent_rating - rating) / 400))
@@ -75,16 +84,44 @@ class QueuePanelView(discord.ui.View):
 
 
 class MatchResultView(discord.ui.View):
-    """Per-match report buttons. Lives only as long as the bot process does,
-    same as the other confirm-style views in this codebase (moderation.py,
-    ticket_system.py) - a redeploy mid-match needs the result re-created by
-    staff, which is an acceptable edge case for a casual scrim queue."""
+    """Per-match report buttons, requiring a majority of the match's players
+    to agree before a result is applied (so one player can't just claim a
+    win). Lives only as long as the bot process does, same as the other
+    confirm-style views in this codebase (moderation.py, ticket_system.py) -
+    a redeploy mid-vote needs the result re-created by staff, an acceptable
+    edge case for a casual scrim queue."""
 
-    def __init__(self, cog: "QueueSystem", team_a: list[str], team_b: list[str]):
+    def __init__(self, cog: "QueueSystem", team_a: list[str], team_b: list[str],
+                team_a_lines: str, team_b_lines: str):
         super().__init__(timeout=None)
         self.cog = cog
         self.team_a = team_a
         self.team_b = team_b
+        self.team_a_lines = team_a_lines
+        self.team_b_lines = team_b_lines
+        self.votes: dict[str, str] = {}  # uid -> "a" | "b"
+        self.total_players = len(team_a) + len(team_b)
+        self.majority = self.total_players // 2 + 1
+        self.finalized = False
+
+    def _status_text(self) -> str:
+        a_votes = sum(1 for v in self.votes.values() if v == "a")
+        b_votes = sum(1 for v in self.votes.values() if v == "b")
+        return (f"Votes — Team 1: **{a_votes}**, Team 2: **{b_votes}** "
+                f"(needs **{self.majority}**/{self.total_players} to confirm)")
+
+    def _base_embed(self) -> discord.Embed:
+        return discord.Embed(
+            title="\U0001F3C6 Match Found!",
+            description=(
+                f"**Team 1**\n{self.team_a_lines}\n\n"
+                f"**Team 2**\n{self.team_b_lines}\n\n"
+                "Head into **➕ Create VC** in this category to get a voice channel for your side.\n"
+                "Players in this match (or staff) vote below once it's done — "
+                f"{self._status_text()}"
+            ),
+            color=0x2ECC71,
+        )
 
     async def _eligible(self, interaction: discord.Interaction) -> bool:
         if is_staff(interaction.user):
@@ -92,12 +129,11 @@ class MatchResultView(discord.ui.View):
         if interaction.user.id in {int(u) for u in self.team_a + self.team_b}:
             return True
         await interaction.response.send_message(
-            "Only players in this match (or staff) can report the result.", ephemeral=True)
+            "Only players in this match (or staff) can vote on the result.", ephemeral=True)
         return False
 
-    async def _report(self, interaction: discord.Interaction, winner: str):
-        if not await self._eligible(interaction):
-            return
+    async def _finalize(self, interaction: discord.Interaction, winner: str):
+        self.finalized = True
         deltas = self.cog.apply_result(self.team_a, self.team_b, winner)
         for child in self.children:
             child.disabled = True
@@ -112,23 +148,66 @@ class MatchResultView(discord.ui.View):
             return ("\U0001F3C6 " if won else "") + "  ".join(lines)
 
         embed = discord.Embed(
-            title="\U0001F3C6 Match Result",
+            title="\U0001F3C6 Match Result — Confirmed",
             description=(
                 f"**Team 1** {fmt(self.team_a, winner == 'a')}\n"
                 f"**Team 2** {fmt(self.team_b, winner == 'b')}\n\n"
-                f"Reported by {interaction.user.mention}"
+                f"Confirmed by majority vote ({self.majority}/{self.total_players})."
             ),
             color=0x2ECC71,
         )
         await interaction.response.edit_message(embed=embed, view=self)
 
+    async def _dispute(self, interaction: discord.Interaction):
+        self.finalized = True
+        for child in self.children:
+            child.disabled = True
+        self.stop()
+        staff_mentions = " ".join(f"<@&{rid}>" for rid in STAFF_ROLE_IDS)
+        embed = discord.Embed(
+            title="⚠️ Match Result Disputed",
+            description=(
+                "Everyone voted but the result was split evenly — no automatic result. "
+                "Please open a **Match Dispute / Appeal** ticket so staff can sort it out."
+            ),
+            color=0xE74C3C,
+        )
+        await interaction.response.edit_message(embed=embed, view=self)
+        try:
+            await interaction.channel.send(f"{staff_mentions} — match result dispute above needs a look.")
+        except discord.HTTPException:
+            pass
+
+    async def _vote(self, interaction: discord.Interaction, choice: str):
+        if self.finalized:
+            await interaction.response.send_message("This match's result is already settled.", ephemeral=True)
+            return
+        if not await self._eligible(interaction):
+            return
+        self.votes[str(interaction.user.id)] = choice
+        a_votes = sum(1 for v in self.votes.values() if v == "a")
+        b_votes = sum(1 for v in self.votes.values() if v == "b")
+        if a_votes >= self.majority:
+            await self._finalize(interaction, "a")
+            return
+        if b_votes >= self.majority:
+            await self._finalize(interaction, "b")
+            return
+        if len(self.votes) >= self.total_players and a_votes != b_votes:
+            await self._finalize(interaction, "a" if a_votes > b_votes else "b")
+            return
+        if len(self.votes) >= self.total_players:
+            await self._dispute(interaction)
+            return
+        await interaction.response.edit_message(embed=self._base_embed(), view=self)
+
     @discord.ui.button(label="Team 1 Won", style=discord.ButtonStyle.success)
     async def team_a_won(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._report(interaction, "a")
+        await self._vote(interaction, "a")
 
     @discord.ui.button(label="Team 2 Won", style=discord.ButtonStyle.primary)
     async def team_b_won(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._report(interaction, "b")
+        await self._vote(interaction, "b")
 
 
 class QueueSystem(commands.Cog):
@@ -240,6 +319,17 @@ class QueueSystem(commands.Cog):
 
     # ── join/leave/pop ───────────────────────────────────────────────────────
 
+    async def _ensure_role(self, member: discord.Member, channel_id: int):
+        role_id = QUEUE_ROLES.get(channel_id)
+        if not role_id:
+            return
+        role = member.guild.get_role(role_id)
+        if role and role not in member.roles:
+            try:
+                await member.add_roles(role, reason="Joined this queue")
+            except discord.Forbidden:
+                pass
+
     async def handle_join(self, interaction: discord.Interaction):
         cfg = self._cfg(interaction.channel_id)
         if not cfg:
@@ -250,12 +340,23 @@ class QueueSystem(commands.Cog):
         if uid in cfg["members"]:
             await interaction.response.send_message("You're already in the queue.", ephemeral=True)
             return
+        was_empty = len(cfg["members"]) == 0
         cfg["members"].append(uid)
         cfg["joined_at"][uid] = time.time()
         self._player(uid)  # make sure they have a rating entry
         self._save_state()
-        await interaction.response.send_message(
-            f"✅ You're in the queue. ({self.rating_of(uid)} MMR)", ephemeral=True)
+        await interaction.response.defer()
+        await self._ensure_role(interaction.user, interaction.channel_id)
+
+        if was_empty:
+            role_id = QUEUE_ROLES.get(interaction.channel_id)
+            ping = f"<@&{role_id}> — " if role_id else ""
+            await interaction.channel.send(
+                f"{ping}{interaction.user.mention} started a new queue! ({len(cfg['members'])}/{cfg['size']})")
+        else:
+            await interaction.channel.send(
+                f"{interaction.user.mention} joined the queue! ({len(cfg['members'])}/{cfg['size']})")
+
         await self._refresh_panel(interaction.channel, cfg)
         if len(cfg["members"]) >= cfg["size"]:
             await self._pop(interaction.channel, cfg)
@@ -273,7 +374,9 @@ class QueueSystem(commands.Cog):
         cfg["members"].remove(uid)
         cfg["joined_at"].pop(uid, None)
         self._save_state()
-        await interaction.response.send_message("\U0001F6AA You left the queue.", ephemeral=True)
+        await interaction.response.defer()
+        await interaction.channel.send(
+            f"{interaction.user.mention} left the queue. ({len(cfg['members'])}/{cfg['size']})")
         await self._refresh_panel(interaction.channel, cfg)
 
     async def _pop(self, channel: discord.TextChannel, cfg: dict):
@@ -289,17 +392,9 @@ class QueueSystem(commands.Cog):
         def fmt(team):
             return "\n".join(f"<@{u}> — {ratings[u]} MMR" for u in team)
 
-        embed = discord.Embed(
-            title="\U0001F3C6 Match Found!",
-            description=(
-                f"**Team 1**\n{fmt(team_a)}\n\n"
-                f"**Team 2**\n{fmt(team_b)}\n\n"
-                "Head into **➕ Create VC** in this category to get a voice channel for your side.\n"
-                "Either team can report the result below once the match is done."
-            ),
-            color=0x2ECC71,
-        )
-        await channel.send(embed=embed, view=MatchResultView(self, team_a, team_b))
+        team_a_lines, team_b_lines = fmt(team_a), fmt(team_b)
+        view = MatchResultView(self, team_a, team_b, team_a_lines, team_b_lines)
+        await channel.send(embed=view._base_embed(), view=view)
         await self._refresh_panel(channel, cfg)
 
     # ── inactivity sweep ─────────────────────────────────────────────────────
