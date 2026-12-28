@@ -26,6 +26,7 @@ FAREWELL_COLOR = 0xED4245  # discord red
 # with /setfarewell, so leave messages never actually posted anywhere.
 DEFAULT_CHANNEL = {
     1480654325817540731: 1586209318154403872,  # Pentathlete Esports -> #👋-farewell
+    1586951195157733551: 1586952737550114938,  # new server -> #🚪・departures
 }
 
 

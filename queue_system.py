@@ -22,7 +22,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from statepath import save_json, set_aside, state_file
-from ticket_system import STAFF_ROLE_IDS, is_staff
+from ticket_system import is_staff, staff_mentions
 
 STATE_FILE = state_file("queue_state.json")
 INACTIVITY_SECONDS = 30 * 60
@@ -39,6 +39,10 @@ DEFAULT_QUEUES = {
     1552327421309747261: 4,  # 4mans #queue -> 2v2
     1514433770390949918: 6,  # 6mans #queue -> 3v3
     1586193930951594095: 2,  # 2mans #queue -> 1v1
+    # new server
+    1586952764569944186: 4,  # 4mans-queue -> 2v2
+    1586952765740159167: 6,  # 6mans-queue -> 3v3
+    1586952763412054187: 2,  # 2mans-queue -> 1v1
 }
 
 # Interest/ping roles - pinged when a queue starts from empty, and
@@ -48,6 +52,10 @@ QUEUE_ROLES = {
     1552327421309747261: 1565825954897461399,  # 4mans #queue -> "Penta - 4 mans"
     1514433770390949918: 1518303502709817584,  # 6mans #queue -> "Penta - 6 mans"
     1586193930951594095: 1586197891641249802,  # 2mans #queue -> "Penta - 2 mans"
+    # new server
+    1586952764569944186: 1586952553252388915,  # 4mans-queue -> "4 Mans"
+    1586952765740159167: 1586952555416518656,  # 6mans-queue -> "6 Mans"
+    1586952763412054187: 1586952552170397817,  # 2mans-queue -> "2 Mans"
 }
 
 
@@ -163,7 +171,6 @@ class MatchResultView(discord.ui.View):
         for child in self.children:
             child.disabled = True
         self.stop()
-        staff_mentions = " ".join(f"<@&{rid}>" for rid in STAFF_ROLE_IDS)
         embed = discord.Embed(
             title="⚠️ Match Result Disputed",
             description=(
@@ -174,7 +181,7 @@ class MatchResultView(discord.ui.View):
         )
         await interaction.response.edit_message(embed=embed, view=self)
         try:
-            await interaction.channel.send(f"{staff_mentions} — match result dispute above needs a look.")
+            await interaction.channel.send(f"{staff_mentions(interaction.guild)} — match result dispute above needs a look.")
         except discord.HTTPException:
             pass
 

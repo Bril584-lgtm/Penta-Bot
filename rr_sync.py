@@ -23,6 +23,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import rr_schedule
+from mirror import feeds_locked, mirror
 from statepath import state_file
 
 SHEET_IDS = {
@@ -459,6 +460,7 @@ class RRSync(commands.Cog):
                 embed.add_field(name=stage, value=lines[:1024], inline=False)
             embed.set_footer(text="Use /standings and /powerrankings for the bigger picture")
             await channel.send(embed=embed)
+            await mirror(self.bot, "results", embed)
             for stage, m in entries:
                 self.state["announced"].append(_result_key(div, stage, m))
             count += len(entries)
@@ -492,6 +494,7 @@ class RRSync(commands.Cog):
                 embed.add_field(name=stage, value=lines[:1024], inline=False)
             embed.set_footer(text="Pentathletes teams only • Use /standings and /powerrankings for the bigger picture")
             await channel.send(embed=embed)
+            await mirror(self.bot, "penta_results", embed)
             for stage, m in entries:
                 self.penta_state["announced"].append(_result_key(div, stage, m))
             count += len(entries)
@@ -572,6 +575,8 @@ class RRSync(commands.Cog):
     @app_commands.describe(channel="Channel for result announcements")
     @app_commands.default_permissions(manage_guild=True)
     async def setresults(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        if await feeds_locked(interaction):
+            return
         self.state["channel_id"] = channel.id
         self._save_results_state()
         await interaction.response.send_message(
@@ -582,6 +587,8 @@ class RRSync(commands.Cog):
     @app_commands.describe(channel="Channel for Penta-only result announcements")
     @app_commands.default_permissions(manage_guild=True)
     async def setpentaresults(self, interaction: discord.Interaction, channel: discord.TextChannel):
+        if await feeds_locked(interaction):
+            return
         self.penta_state["channel_id"] = channel.id
         self._save_penta_results_state()
         await interaction.response.send_message(

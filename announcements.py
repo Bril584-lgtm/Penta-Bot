@@ -18,6 +18,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from mirror import feeds_locked, mirror
 from statepath import state_file
 
 STATE_FILE = state_file("announce_state.json")
@@ -286,7 +287,9 @@ class Announcements(commands.Cog):
             if self._is_seen("rlcs", key):
                 continue
             if 0 <= m["ts"] - now <= 3600:  # starting within the hour
-                await channel.send(embed=self._rlcs_embed(m))
+                embed = self._rlcs_embed(m)
+                await channel.send(embed=embed)
+                await mirror(self.bot, "rlcs", embed)
                 self._mark_seen("rlcs", key)
         self._save_state()
 
@@ -312,7 +315,9 @@ class Announcements(commands.Cog):
             official = item.get("feedname") == "steam_community_announcements"
             target = updates_ch if official else news_ch
             if target:
-                await target.send(embed=self._steam_embed(item, official))
+                embed = self._steam_embed(item, official)
+                await target.send(embed=embed)
+                await mirror(self.bot, "updates" if official else "news", embed)
         if first_run:
             print(f"[announce:updates] first run — seeded {len(items)} items silently")
         self._save_state()
@@ -334,7 +339,9 @@ class Announcements(commands.Cog):
             self._mark_seen("news", entry["id"])
             if first_run:
                 continue
-            await channel.send(embed=self._news_embed(entry))
+            embed = self._news_embed(entry)
+            await channel.send(embed=embed)
+            await mirror(self.bot, "news", embed)
         if first_run:
             print(f"[announce:news] first run — seeded {len(entries)} posts silently")
         self._save_state()
@@ -360,6 +367,8 @@ class Announcements(commands.Cog):
     async def set_announcements(self, interaction: discord.Interaction,
                                 category: app_commands.Choice[str],
                                 channel: discord.TextChannel):
+        if await feeds_locked(interaction):
+            return
         self.state["channels"][category.value] = channel.id
         self._save_state()
         await interaction.response.send_message(
@@ -383,6 +392,8 @@ class Announcements(commands.Cog):
     @app_commands.default_permissions(manage_guild=True)
     async def stop_announcements(self, interaction: discord.Interaction,
                                  category: app_commands.Choice[str]):
+        if await feeds_locked(interaction):
+            return
         removed = self.state["channels"].pop(category.value, None)
         self._save_state()
         msg = f"🛑 **{category.name}** announcements stopped." if removed \
@@ -394,6 +405,8 @@ class Announcements(commands.Cog):
     @app_commands.default_permissions(manage_guild=True)
     async def test_announcement(self, interaction: discord.Interaction,
                                 category: app_commands.Choice[str]):
+        if await feeds_locked(interaction):
+            return
         await interaction.response.defer()
         cat = category.value
         target = self._channel_for(cat) or interaction.channel

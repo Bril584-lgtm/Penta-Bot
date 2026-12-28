@@ -12,6 +12,9 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+# The IDs below belong to this server. The new server uses Channels & Roles instead.
+PANEL_GUILD_ID = 1480654325817540731
+
 REGION_ROLES = {
     "North America": 1586210777746907177,
     "Europe": 1586210779496185866,
@@ -124,6 +127,11 @@ class RoleSelection(commands.Cog):
     @app_commands.command(name="rolepanel", description="Post the role-selection panel in this channel (admin only)")
     @app_commands.checks.has_permissions(administrator=True)
     async def rolepanel(self, interaction: discord.Interaction):
+        if interaction.guild_id != PANEL_GUILD_ID:
+            await interaction.response.send_message(
+                "This server doesn't need the panel. Members pick roles in <id:customize>.",
+                ephemeral=True)
+            return
         embed = discord.Embed(
             title="\U0001F3F7️ Role Selection",
             description=(

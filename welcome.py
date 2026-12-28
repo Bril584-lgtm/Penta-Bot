@@ -39,6 +39,16 @@ DEFAULT_MESSAGE = (
     "\U0001F3C6 **Want to compete?** Open a ticket in <#1547784961346510968> to start your tryout process.\n"
     "\U0001F4E3 **Stay in the loop** — all server news drops in <#1527803375142441072>"
 )
+# The default message links to channels, so each extra server needs its own links.
+CHANNEL_LINKS = {
+    1586951195157733551: {  # new server
+        "1514479896456593429": "1586952732600832212",  # rules
+        "1514477079113109565": "customize",  # roles are picked in Channels & Roles
+        "1514479962210439239": "1586952736233230398",  # introductions
+        "1547784961346510968": "1586952734979129375",  # tickets
+        "1527803375142441072": "1586952877853909085",  # news
+    },
+}
 WELCOME_COLOR = 0x57F287  # discord green
 
 # Self-seeded on startup if missing, same reasoning as vc.py's LEGACY_HUBS /
@@ -47,7 +57,15 @@ WELCOME_COLOR = 0x57F287  # discord green
 # activates it in the Welcome category's channel without a manual command.
 DEFAULT_CHANNEL = {
     1480654325817540731: 1514458088793444362,  # Pentathlete Esports -> #welcome-penta
+    1586951195157733551: 1586952731384483981,  # new server -> #👋・welcome
 }
+
+
+def default_message(guild_id: int) -> str:
+    text = DEFAULT_MESSAGE
+    for old, new in CHANNEL_LINKS.get(guild_id, {}).items():
+        text = text.replace(f"<#{old}>", "<id:customize>" if new == "customize" else f"<#{new}>")
+    return text
 
 
 def render_message(template: str, name: str, user: str, server: str, count: int,
@@ -121,7 +139,7 @@ class Welcome(commands.Cog):
             return
         try:
             await channel.send(embed=self._welcome_embed(
-                member, member.guild, config.get("message") or DEFAULT_MESSAGE))
+                member, member.guild, config.get("message") or default_message(member.guild.id)))
         except discord.HTTPException as e:
             print(f"[welcome] Could not post welcome for {member}: {e}")
 
@@ -159,7 +177,7 @@ class Welcome(commands.Cog):
             title="\U0001F44B Welcome Setup",
             description=(
                 f"**Channel:** {channel.mention if channel else '*deleted channel — re-run /setwelcome*'}\n"
-                f"**Message:** `{config.get('message') or DEFAULT_MESSAGE}`"
+                f"**Message:** `{config.get('message') or default_message(interaction.guild_id)}`"
             ),
             color=WELCOME_COLOR,
         )
@@ -184,7 +202,8 @@ class Welcome(commands.Cog):
             return
         target = self.bot.get_channel(config["channel_id"]) or interaction.channel
         await target.send(embed=self._welcome_embed(
-            interaction.user, interaction.guild, config.get("message") or DEFAULT_MESSAGE))
+            interaction.user, interaction.guild,
+            config.get("message") or default_message(interaction.guild_id)))
         await interaction.response.send_message(f"✅ Test welcome posted to {target.mention}.")
 
 

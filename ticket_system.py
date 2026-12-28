@@ -19,7 +19,13 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-TICKET_CATEGORY_ID = 1586187085277040722
+from mirror import NEW_GUILD_ID
+
+# guild -> category that ticket channels open under
+TICKET_CATEGORY_IDS = {
+    1480654325817540731: 1586187085277040722,  # original server
+    1586951195157733551: 1586952727865598092,  # new server
+}
 
 STAFF_ROLE_IDS = {
     1547766130506989678,  # Penta-Admin
@@ -27,6 +33,12 @@ STAFF_ROLE_IDS = {
     1521263015716982834,  # Penta-Co Founder
     1514299132829896804,  # Penta-Owner
     1521262937900322847,  # Penta-Founder
+    # new server
+    1586952475234279514,  # Owner
+    1586952476370804916,  # Founder
+    1586952477486350379,  # Co-Founder
+    1586952478585397418,  # Admin
+    1586952480254861495,  # Moderator
 }
 
 BRAND_COLOR = 0x5865F2
@@ -102,9 +114,26 @@ CATEGORIES = {
 }
 
 
+def localize(guild_id: int, text: str) -> str:
+    """The new server covers four leagues and uses Rocket Rivals' current name."""
+    if guild_id == NEW_GUILD_ID:
+        text = text.replace("Rocket Rivals or Neon Nights Series",
+                            "Zephyr, Neon Nights, Full Boost or Rivalry")
+    return text
+
+
 def _slug(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return slug or "member"
+
+
+def ticket_category(guild: discord.Guild) -> discord.CategoryChannel | None:
+    return guild.get_channel(TICKET_CATEGORY_IDS.get(guild.id, 0))
+
+
+def staff_mentions(guild: discord.Guild) -> str:
+    """Pings for this server's staff roles only."""
+    return " ".join(r.mention for r in guild.roles if r.id in STAFF_ROLE_IDS)
 
 
 def is_staff(member: discord.Member) -> bool:
@@ -159,8 +188,10 @@ class TicketControlView(discord.ui.View):
 
 
 class TicketPanelView(discord.ui.View):
-    def __init__(self):
+    def __init__(self, guild_id: int = 0):
         super().__init__(timeout=None)
+        for option in self.select_category.options:
+            option.description = localize(guild_id, option.description)
 
     @discord.ui.select(
         placeholder="Select a ticket type…",
@@ -177,8 +208,13 @@ class TicketPanelView(discord.ui.View):
         key = select.values[0]
         spec = CATEGORIES[key]
         guild = interaction.guild
-        category = guild.get_channel(TICKET_CATEGORY_ID)
+        category = ticket_category(guild)
         member = interaction.user
+        if category is None:
+            await interaction.response.send_message(
+                "❌ Tickets aren't set up in this server yet. Please message a staff member.",
+                ephemeral=True)
+            return
 
         topic_marker = f"ticket:{member.id}:{key}"
         existing = discord.utils.find(
@@ -215,7 +251,7 @@ class TicketPanelView(discord.ui.View):
             return
 
         embed = discord.Embed(
-            title=f"{spec['emoji']} {spec['label']}", description=spec["welcome"],
+            title=f"{spec['emoji']} {spec['label']}", description=localize(guild.id, spec["welcome"]),
             color=BRAND_COLOR)
         embed.set_footer(text=f"Opened by {member.display_name}")
         await channel.send(content=member.mention, embed=embed, view=TicketControlView())
@@ -243,7 +279,7 @@ class TicketSystem(commands.Cog):
     async def send_panel(self, interaction: discord.Interaction):
         embed = discord.Embed(
             title="\U0001F3AB Pentathlete Esports — Support Tickets",
-            description=(
+            description=localize(interaction.guild_id, (
                 "Need to reach staff? Select the option below that matches what you need, "
                 "and a private ticket channel will open just for you.\n\n"
                 "• **Try Out** — apply to play for one of our teams\n"
@@ -251,10 +287,10 @@ class TicketSystem(commands.Cog):
                 "• **Match Dispute / Appeal** — Rocket Rivals or Neon Nights Series rulings\n"
                 "• **Report a Complaint** — confidential, staff-only\n"
                 "• **Apply for Staff** — join the Pentathlete Esports staff team"
-            ),
+            )),
             color=BRAND_COLOR,
         )
-        await interaction.channel.send(embed=embed, view=TicketPanelView())
+        await interaction.channel.send(embed=embed, view=TicketPanelView(interaction.guild_id))
         await interaction.response.send_message("Panel posted.", ephemeral=True)
 
 

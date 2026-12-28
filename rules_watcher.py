@@ -22,7 +22,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from statepath import state_file
-from ticket_system import STAFF_ROLE_IDS
+from ticket_system import staff_mentions
 
 STATE_FILE = state_file("rules_watch_state.json")
 CHECK_INTERVAL_HOURS = 6
@@ -104,7 +104,6 @@ class RulesWatcher(commands.Cog):
         diff_text = "\n".join(diff)[:1500] or "(diff too large to summarize — review the page directly)"
 
         channel = self.bot.get_channel(info["channel_id"])
-        staff_mentions = " ".join(f"<@&{rid}>" for rid in STAFF_ROLE_IDS)
         if channel:
             embed = discord.Embed(
                 title=f"⚠️ {info['label']} rules page changed",
@@ -117,7 +116,7 @@ class RulesWatcher(commands.Cog):
             )
             embed.set_footer(text=f"Last checked: {now}")
             try:
-                await channel.send(content=staff_mentions, embed=embed)
+                await channel.send(content=staff_mentions(channel.guild), embed=embed)
             except discord.HTTPException as e:
                 print(f"[rules_watcher] couldn't post alert for {key}: {e}")
 

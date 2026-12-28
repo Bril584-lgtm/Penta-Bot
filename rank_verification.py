@@ -12,9 +12,12 @@ import re
 import discord
 from discord.ext import commands
 
-from ticket_system import TICKET_CATEGORY_ID, STAFF_ROLE_IDS
+from ticket_system import STAFF_ROLE_IDS, staff_mentions, ticket_category
 
-SSL_ROLE_ID = 1514480672507433020
+SSL_ROLE_IDS = {
+    1514480672507433020,  # original server
+    1586952522923515984,  # new server
+}
 
 
 def _slug(name: str) -> str:
@@ -28,14 +31,17 @@ class RankVerification(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_update(self, before: discord.Member, after: discord.Member):
-        had_ssl = any(r.id == SSL_ROLE_ID for r in before.roles)
-        has_ssl = any(r.id == SSL_ROLE_ID for r in after.roles)
+        had_ssl = any(r.id in SSL_ROLE_IDS for r in before.roles)
+        has_ssl = any(r.id in SSL_ROLE_IDS for r in after.roles)
         if has_ssl and not had_ssl:
             await self._open_verification(after)
 
     async def _open_verification(self, member: discord.Member):
         guild = member.guild
-        category = guild.get_channel(TICKET_CATEGORY_ID)
+        category = ticket_category(guild)
+        if category is None:
+            print(f"[rank_verification] no ticket category in guild {guild.id}")
+            return
         topic = f"ssl-verify:{member.id}"
         existing = discord.utils.find(
             lambda c: isinstance(c, discord.TextChannel) and (c.topic or "") == topic,
@@ -64,7 +70,6 @@ class RankVerification(commands.Cog):
         except discord.Forbidden:
             return
 
-        staff_mentions = " ".join(f"<@&{rid}>" for rid in STAFF_ROLE_IDS)
         embed = discord.Embed(
             title="\U0001F3C6 SSL Rank Verification",
             description=(
@@ -78,7 +83,7 @@ class RankVerification(commands.Cog):
             ),
             color=0xF1C40F,
         )
-        await channel.send(content=f"{member.mention} {staff_mentions}", embed=embed)
+        await channel.send(content=f"{member.mention} {staff_mentions(guild)}", embed=embed)
 
         try:
             await member.send(
