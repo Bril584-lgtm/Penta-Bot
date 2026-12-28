@@ -21,7 +21,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from statepath import state_file
+from statepath import save_json, set_aside, state_file
 from ticket_system import STAFF_ROLE_IDS, is_staff
 
 STATE_FILE = state_file("queue_state.json")
@@ -249,13 +249,14 @@ class QueueSystem(commands.Cog):
                     data.setdefault("channels", {})
                     data.setdefault("players", {})
                     return data
-            except (json.JSONDecodeError, OSError) as e:
-                print(f"[queue] Could not read state file, starting fresh: {e}")
+            except ValueError as e:
+                # Never overwrite a damaged file: it holds everyone's MMR.
+                kept = set_aside(STATE_FILE)
+                print(f"[queue] State file unreadable, kept as {kept}, starting fresh: {e}")
         return {"channels": {}, "players": {}}
 
     def _save_state(self):
-        with open(STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(self.state, f, indent=2)
+        save_json(STATE_FILE, self.state)
 
     def _cfg(self, channel_id: int) -> dict | None:
         return self.state["channels"].get(str(channel_id))

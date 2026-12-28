@@ -5,3 +5,10 @@ vc_state.json
 __pycache__/
 *.pyc
 *.pyo
+queue_state.json
+welcome_state.json
+rules_watch_state.json
+rr_results_state.json
+rr_penta_results_state.json
+*.tmp
+*.unreadable-*
