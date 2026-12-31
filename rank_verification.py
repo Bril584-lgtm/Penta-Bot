@@ -12,7 +12,7 @@ import re
 import discord
 from discord.ext import commands
 
-from ticket_system import STAFF_ROLE_IDS, staff_mentions, ticket_category
+from ticket_system import STAFF_ROLE_IDS, TicketControlView, staff_mentions, ticket_category
 
 SSL_ROLE_IDS = {
     1514480672507433020,  # original server
@@ -83,7 +83,8 @@ class RankVerification(commands.Cog):
             ),
             color=0xF1C40F,
         )
-        await channel.send(content=f"{member.mention} {staff_mentions(guild)}", embed=embed)
+        await channel.send(content=f"{member.mention} {staff_mentions(guild)}", embed=embed,
+                           view=TicketControlView())
 
         try:
             await member.send(

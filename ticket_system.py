@@ -175,8 +175,10 @@ class TicketControlView(discord.ui.View):
         if m:
             opener_id = int(m.group(1))
         if not (is_staff(interaction.user) or interaction.user.id == opener_id):
+            # SSL claims stay open until staff decide, so nobody can skip the proof.
+            who = "staff" if topic.startswith("ssl-verify:") else "the ticket opener or staff"
             await interaction.response.send_message(
-                "Only the ticket opener or staff can close this.", ephemeral=True)
+                f"Only {who} can close this.", ephemeral=True)
             return
         view = ConfirmCloseView(interaction.user.id)
         await interaction.response.send_message(
